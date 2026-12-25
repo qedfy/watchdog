@@ -1,0 +1,127 @@
+name: QEDFY watchdog
+# r4 (22.12): уведомления с приростом «+N за период» и временем; «агенты смотрят цену» — на каждый прирост (без часовой паузы). r3: принимает цену/лимит K7 и K8; пути восстановления — M4_K8. r2 (вердикт ревизора 21.12): + чужая/битая подпись, устаревшая статистика, цена/лимит, газ < 0.0003 ETH. Каждые 15 минут читает ПОДПИСАННУЮ статистику узла (публичные данные, без ключей) и шлёт уведомления на телефон через ntfy.
+# r7 (22.12): лимит кассы $2.5 (переход) или $1000/сут (CAP1000); газ — предупреждение ниже 0.00035 ETH.
+# r6 (22.12): лимит кассы $2.5 или $100/сут (CAP100).
+# r5 (22.12): «⚡ попытка оплаты» — агент прислал подпись оплаты (рост refused/wait/busy); разбивка «кто спрашивал» (offers_by_client, K8-r2); воронка в сводке; условия только 250000/2500000.
+# Секрет репозитория NTFY_TOPIC = имя темы в приложении ntfy. Состояние между запусками — файл state.json в этом репозитории.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency: watchdog
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet cryptography==43.0.3
+      - name: check
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, time, urllib.request
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+          NODE = "https://p8090.m357.opf-mainnet-rofl-35.rofl.app/v1/stats"
+          PIN = "ad284d1b606fcef165989ade94f4ad4c62bcb0f303b9d1dec7b42fe2ec10a660"
+          TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
+          now = int(time.time())
+          try: st = json.load(open("state.json"))
+          except Exception: st = {}
+          msgs = []
+          def push(title, text, prio="default", tags=""):
+              msgs.append((title, text, prio, tags))
+          def due(key, every):
+              t = st.get("last_" + key, 0)
+              if now - t >= every: st["last_" + key] = now; return True
+              return False
+          s = None
+          try:
+              raw = urllib.request.urlopen(urllib.request.Request(NODE, headers={"User-Agent": "qedfy-watchdog/2"}), timeout=25).read()
+              st["fail"] = 0
+          except Exception as e:
+              raw = None
+              st["fail"] = st.get("fail", 0) + 1
+              if st["fail"] >= 2 and due("down", 3 * 3600):
+                  push("QEDFY: узел не отвечает", "Подписанная статистика недоступна %d проверок подряд (%s). Скорее всего, Oasis перезапустил машину: на Mac запусти bash recover.sh из папки текущего образа (~/Downloads/M4_K8R2_CAP1000)" % (st["fail"], type(e).__name__), "high", "warning")
+          if raw is not None:
+              try:
+                  d = json.loads(raw); s = d["stats"]
+                  b = json.dumps({"domain": "QEDFY-P1-STATS-v1", "node_pubkey": PIN, "stats": s}, sort_keys=True, separators=(",", ":")).encode()
+                  assert d["node_pubkey"] == PIN, "issuer"
+                  assert d.get("signed_sha256") == hashlib.sha256(b).hexdigest(), "hash"
+                  Ed25519PublicKey.from_public_bytes(bytes.fromhex(PIN)).verify(bytes.fromhex(d["signature"]), hashlib.sha256(b).digest())
+              except Exception as e:
+                  s = None
+                  if due("badsig", 3600):
+                      push("QEDFY: ЧУЖАЯ или битая подпись статистики", "Ответ узла не подписан нашим ключом ad284d1b… (%s). Касса под подозрением: на Mac bash enable.sh halt и сообщить Claude/ревизору." % type(e).__name__, "urgent", "skull")
+          if s is not None:
+              sn = s.get("now")
+              if not isinstance(sn, int) or abs(now - sn) > 600:
+                  if due("stale", 3 * 3600):
+                      push("QEDFY: статистика устарела", "Время в подписанной статистике отличается от текущего на %s с. Узел мог зависнуть." % ((now - sn) if isinstance(sn, int) else "?"), "high", "warning")
+              if s.get("price_atoms") != 250000 or s.get("cap_day_atoms") not in (2500000, 1000000000):  # r7: $0.25; $2.5 (переход) или $1000/сут (CAP1000)
+                  if due("terms", 3 * 3600):
+                      push("QEDFY: цена или лимит не те", "price_atoms=%s cap_day_atoms=%s (ожидалось 250000 и 2500000 или 1000000000)." % (s.get("price_atoms"), s.get("cap_day_atoms")), "high", "warning")
+          if s is not None:
+              halted = bool(s.get("halted"))
+              if halted and not st.get("halted"):
+                  st["last_halted"] = now
+                  push("QEDFY: касса ЗАКРЫТА", "Агенты сейчас не могут платить. Если не ты закрыла — был рестарт или кончилась аренда. Открыть: bash enable.sh из папки текущего образа (~/Downloads/M4_K8R2_CAP1000)", "high", "rotating_light")
+              elif halted and due("halted", 24 * 3600):
+                  push("QEDFY: касса всё ещё закрыта", "Напоминание раз в сутки. Если закрыта намеренно — ничего не делай.", "default", "rotating_light")
+              if not halted and st.get("halted"):
+                  push("QEDFY: касса открыта", "Агенты могут платить.", "default", "white_check_mark")
+              st["halted"] = halted
+              exp = s.get("enable_expires")
+              if isinstance(exp, int) and not halted and exp - now < 48 * 3600 and due("lease", 12 * 3600):
+                  push("QEDFY: аренда кассы кончается", "Осталось %.0f ч. Продлить: bash enable.sh из папки текущего образа (~/Downloads/M4_K8R2_CAP1000)" % ((exp - now) / 3600), "high", "hourglass")
+              g = s.get("gas_balance_wei")
+              if isinstance(g, int) and g < 350000000000000 and due("gas", 12 * 3600):
+                  push("QEDFY: мало газа", "На газовом адресе %.6f ETH (Base). Пополнить %s" % (g / 1e18, s.get("gas_address")), "high", "fuelpump")
+              rent = s.get("rent_expires")
+              if isinstance(rent, int) and rent - now < 5 * 86400 and due("rent", 24 * 3600):
+                  push("QEDFY: аренда машины Oasis кончается", "Осталось %.1f дн. Нужен top-up ROSE." % ((rent - now) / 86400), "high", "warning")
+              since = s.get("since")
+              if since != st.get("since"):
+                  st["since"] = since; st["paid"] = s.get("paid", 0); st["offers"] = s.get("offers_402", 0); st["revenue"] = s.get("revenue_atoms", 0); st["seen"] = now; st["att"] = s.get("refused", 0) + s.get("wait", 0) + s.get("busy", 0)
+              paid, offers, rev = s.get("paid", 0), s.get("offers_402", 0), s.get("revenue_atoms", 0)
+              if "seen" not in st: st["seen"] = st.get("last_offers") or now; st["revenue"] = rev - max(0, paid - st.get("paid", 0)) * (s.get("price_atoms") or 0)
+              att = s.get("refused", 0) + s.get("wait", 0) + s.get("busy", 0)
+              if "att" not in st: st["att"] = att
+              who = s.get("offers_by_client")
+              whos = (" Кто: " + ", ".join("%s %d" % (k, v) for k, v in sorted(who.items()) if v) + ".") if isinstance(who, dict) and any(who.values()) else ""
+              msk = lambda t: time.strftime("%H:%M", time.gmtime(t + 3 * 3600))
+              prev_t = st.get("seen") or now
+              period = "с %s до %s МСК" % (msk(prev_t), msk(now))
+              if paid > st.get("paid", 0):
+                  push("QEDFY: 💰 +%d оплата (%s)" % (paid - st.get("paid", 0), period), "Новых оплат: +%d на %.2f USDC. С запуска узла: оплат %d, выручка %.2f USDC, разных агентов %d. Проверка в блокчейне: https://basescan.org/address/0x06FF39B10aC09d48F391aAdec277B6E093676826#tokentxns" % (paid - st.get("paid", 0), (rev - st.get("revenue", 0)) / 1e6, paid, rev / 1e6, s.get("unique_payers", 0)), "high", "moneybag")
+              if offers > st.get("offers", 0):
+                  push("QEDFY: 👀 +%d запросов цены (%s)" % (offers - st.get("offers", 0), period), "Кто-то дошёл до кассы и спросил цену %d раз за этот период; оплат за период: %d. С запуска узла: запросов цены %d, оплат %d (в т.ч. наши тестовые).%s" % (offers - st.get("offers", 0), paid - st.get("paid", 0), offers, paid, whos), "low", "eyes")
+              if att > st.get("att", 0):
+                  push("QEDFY: ⚡ попытка оплаты +%d (%s)" % (att - st["att"], period), "Агент прислал подпись оплаты или упёрся в лимит: отказ %d, ожидание %d, занято %d (с запуска). Если оплата не прошла — это горячий клиент: посмотреть, где застрял. Оплат за период: %d." % (s.get("refused", 0), s.get("wait", 0), s.get("busy", 0), paid - st.get("paid", 0)), "high", "zap")
+              st["paid"], st["offers"], st["revenue"], st["seen"], st["att"] = paid, offers, rev, now, att
+              t = time.gmtime(now)
+              if t.tm_hour == 6 and t.tm_min < 15 and due("daily", 20 * 3600):
+                  push("QEDFY: сводка за ночь", "Касса %s. Воронка с запуска узла: цена %d → попытки %d → оплаты %d → повторы %d. Выручка %.2f USDC (в т.ч. наши тестовые), агентов %d. Газ %.6f ETH.%s" % ("закрыта" if halted else "открыта", offers, att + paid, paid, s.get("repeat", 0), s.get("revenue_atoms", 0) / 1e6, s.get("unique_payers", 0), (g or 0) / 1e18, whos), "default", "bar_chart")
+          if not st.get("hello"):
+              st["hello"] = now; push("QEDFY: сторож подключён", "Тестовое уведомление. Буду писать о платежах, закрытии кассы, недоступности, чужой подписи, устаревшей статистике, газе и аренде.", "default", "tada")
+          for title, text, prio, tags in msgs:
+              print(title, "|", text)
+              if TOPIC:
+                  body = json.dumps({"topic": TOPIC, "title": title, "message": text, "priority": {"low": 2, "default": 3, "high": 4, "urgent": 5}[prio], "tags": [tags] if tags else []}).encode()
+                  urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/", data=body, headers={"Content-Type": "application/json"}), timeout=20)
+          json.dump(st, open("state.json", "w"), sort_keys=True, indent=1)
+          PY
+      - name: save state
+        run: |
+          git config user.name qedfy-watchdog
+          git config user.email 369566781+qedfy-admin@users.noreply.github.com
+          git add state.json
+          git diff --cached --quiet || (git commit -qm "watchdog state" && git push -q)
