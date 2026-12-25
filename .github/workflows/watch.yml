@@ -97,6 +97,28 @@ jobs:
               if "att" not in st: st["att"] = att
               who = s.get("offers_by_client")
               whos = (" Кто: " + ", ".join("%s %d" % (k, v) for k, v in sorted(who.items()) if v) + ".") if isinstance(who, dict) and any(who.values()) else ""
+              # r8 (26.12): Transparency hash-link + Base Safe USDC balance + GitHub/PyPI adoption radar
+              st["prev_signed_sha256"] = st.get("last_signed_sha256")
+              st["last_signed_sha256"] = d.get("signed_sha256")
+              safe_usdc_str = ""
+              try:
+                  rb = json.dumps({"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","data":"0x70a0823100000000000000000000000006ff39b10ac09d48f391aadec277b6e093676826"},"latest"]}).encode()
+                  rr = json.loads(urllib.request.urlopen(urllib.request.Request("https://base-rpc.publicnode.com", data=rb, headers={"User-Agent":"Mozilla/5.0","Content-Type":"application/json"}), timeout=8).read())
+                  safe_usdc_str = " Safe: %.2f USDC." % (int(rr["result"], 16) / 1e6)
+              except Exception:
+                  pass
+              try:
+                  gh_r = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.github.com/orgs/qedfy/repos?per_page=30", headers={"User-Agent":"qedfy-watchdog/2"}), timeout=8).read())
+                  gh_stars = sum(x.get("stargazers_count", 0) for x in gh_r)
+                  gh_iss = sum(x.get("open_issues_count", 0) for x in gh_r)
+                  if gh_stars > st.get("gh_stars", 0):
+                      push("QEDFY: ★ Новая звезда на GitHub (+%d)" % (gh_stars - st.get("gh_stars", 0)), "Всего звёзд у организации qedfy: %d, открытых issues/PR: %d." % (gh_stars, gh_iss), "default", "star")
+                  if gh_iss > st.get("gh_iss", 0):
+                      push("QEDFY: ⚑ Новый Issue или PR на GitHub (+%d)" % (gh_iss - st.get("gh_iss", 0)), "Кто-то открыл обсуждение или PR в github.com/qedfy (всего открыто: %d)." % gh_iss, "high", "incoming_envelope")
+                  st["gh_stars"], st["gh_iss"] = gh_stars, gh_iss
+              except Exception:
+                  pass
+              whos = whos + safe_usdc_str
               msk = lambda t: time.strftime("%H:%M", time.gmtime(t + 3 * 3600))
               prev_t = st.get("seen") or now
               period = "с %s до %s МСК" % (msk(prev_t), msk(now))
