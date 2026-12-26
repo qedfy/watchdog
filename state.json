@@ -1,10 +1,11 @@
 {
  "att": 1,
- "fail": 1,
+ "fail": 2,
  "gh_iss": 0,
  "gh_stars": 0,
  "halted": false,
  "hello": 1797891541,
+ "last_down": 1798254906,
  "last_halted": 1797932674,
  "last_offers": 1797925829,
  "last_signed_sha256": "7e463f91b0502838c61d44c8c554bb6bfc5b8bcd3221911e28cfd0bc7283be19",
