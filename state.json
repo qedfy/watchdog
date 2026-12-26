@@ -8,11 +8,11 @@
  "last_down": 1798265953,
  "last_halted": 1797932674,
  "last_offers": 1797925829,
- "last_signed_sha256": "c555cfce6d00f08c4a1eaa98b4361350134e2e379277c1b74747c58eca8e1764",
- "offers": 50,
- "paid": 0,
- "prev_signed_sha256": "c32cc7fc018d07f3b0c3ef6888ba6e8f9346547ff63b133c10bebeb0ff58ede3",
- "revenue": 0,
- "seen": 1798287528,
+ "last_signed_sha256": "addf0e9d50746d7ac73aa76917f9d3fe944c7a3512c55a3176106a07c18e670d",
+ "offers": 54,
+ "paid": 1,
+ "prev_signed_sha256": "c555cfce6d00f08c4a1eaa98b4361350134e2e379277c1b74747c58eca8e1764",
+ "revenue": 250000,
+ "seen": 1798291223,
  "since": 1798270450
 }
