@@ -1,6 +1,6 @@
 {
- "att": 1,
- "fail": 7,
+ "att": 0,
+ "fail": 0,
  "gh_iss": 0,
  "gh_stars": 0,
  "halted": false,
@@ -8,11 +8,11 @@
  "last_down": 1798265953,
  "last_halted": 1797932674,
  "last_offers": 1797925829,
- "last_signed_sha256": "7e463f91b0502838c61d44c8c554bb6bfc5b8bcd3221911e28cfd0bc7283be19",
- "offers": 28,
- "paid": 2,
- "prev_signed_sha256": "243639c0f6e91406390189e10fb6ecde57e3f5eedff3aa45ac671f5a387cfa87",
- "revenue": 500000,
- "seen": 1798248818,
- "since": 1798158545
+ "last_signed_sha256": "22e23c911d9379dea21d5dcbdf7f4b593c3328406616f4e4e329d01842ad2d61",
+ "offers": 2,
+ "paid": 0,
+ "prev_signed_sha256": "7e463f91b0502838c61d44c8c554bb6bfc5b8bcd3221911e28cfd0bc7283be19",
+ "revenue": 0,
+ "seen": 1798273572,
+ "since": 1798270450
 }
