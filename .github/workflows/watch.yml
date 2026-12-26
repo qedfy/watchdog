@@ -1,4 +1,5 @@
 name: QEDFY watchdog
+# r9 (26.12): + проверка шлюза api.qedfy.com (Netlify): /v1/stats через шлюз с подписью, x402.json, /mcp — тревога после 2 провалов подряд.
 # r4 (22.12): уведомления с приростом «+N за период» и временем; «агенты смотрят цену» — на каждый прирост (без часовой паузы). r3: принимает цену/лимит K7 и K8; пути восстановления — M4_K8. r2 (вердикт ревизора 21.12): + чужая/битая подпись, устаревшая статистика, цена/лимит, газ < 0.0003 ETH. Каждые 15 минут читает ПОДПИСАННУЮ статистику узла (публичные данные, без ключей) и шлёт уведомления на телефон через ntfy.
 # r7 (22.12): лимит кассы $2.5 (переход) или $1000/сут (CAP1000); газ — предупреждение ниже 0.00035 ETH.
 # r6 (22.12): лимит кассы $2.5 или $100/сут (CAP100).
@@ -132,6 +133,37 @@ jobs:
               t = time.gmtime(now)
               if t.tm_hour == 6 and t.tm_min < 15 and due("daily", 20 * 3600):
                   push("QEDFY: сводка за ночь", "Касса %s. Воронка с запуска узла: цена %d → попытки %d → оплаты %d → повторы %d. Выручка %.2f USDC (в т.ч. наши тестовые), агентов %d. Газ %.6f ETH.%s" % ("закрыта" if halted else "открыта", offers, att + paid, paid, s.get("repeat", 0), s.get("revenue_atoms", 0) / 1e6, s.get("unique_payers", 0), (g or 0) / 1e18, whos), "default", "bar_chart")
+          # r9 (26.12): ШЛЮЗ api.qedfy.com (Netlify) — касса для агентов. Проверяем только маршруты, которые НЕ трогают счётчики узла:
+          # /v1/stats через шлюз (подпись нашим ключом), /.well-known/x402.json (получатель и цена), /mcp tools/list. Без денег и без ntfy-спама.
+          def gw_check():
+              import base64
+              GW = "https://api.qedfy.com"; SAFE_LC = "0x06ff39b10ac09d48f391aadec277b6e093676826"
+              H = {"User-Agent": "qedfy-doctor/watchdog", "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+              errs = []
+              def get(path, data=None):
+                  return urllib.request.urlopen(urllib.request.Request(GW + path, data=data, headers=H, method="POST" if data else "GET"), timeout=25).read().decode()
+              try:
+                  g = json.loads(get("/v1/stats"))
+                  if g.get("node_pubkey") != PIN: errs.append("/v1/stats через шлюз: чужой ключ")
+              except Exception as e: errs.append("/v1/stats: %s" % (getattr(e, "code", None) or type(e).__name__))
+              try:
+                  x = json.dumps(json.loads(get("/.well-known/x402.json"))).lower()
+                  if SAFE_LC not in x or "250000" not in x: errs.append("x402.json: не тот получатель или цена")
+              except Exception as e: errs.append("x402.json: %s" % (getattr(e, "code", None) or type(e).__name__))
+              try:
+                  m = get("/mcp", json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode())
+                  if "qedfy_status" not in m: errs.append("/mcp: нет инструментов")
+              except Exception as e: errs.append("/mcp: %s" % (getattr(e, "code", None) or type(e).__name__))
+              return errs
+          gw_err = gw_check()
+          if gw_err:
+              st["gw_fail"] = st.get("gw_fail", 0) + 1
+              if st["gw_fail"] >= 2 and due("gw_down", 3 * 3600):
+                  push("QEDFY: ШЛЮЗ api.qedfy.com не принимает агентов", "; ".join(gw_err) + " (%d проверок подряд). Узел может быть жив, но вход для агентов закрыт. Проверь app.netlify.com/projects/qedfy-gateway (баннер о кредитах / пауза проекта). Деплои шлюза — мораторий до 26.01.2027." % st["gw_fail"], "urgent", "rotating_light")
+          else:
+              if st.get("gw_fail", 0) >= 2:
+                  push("QEDFY: шлюз api.qedfy.com снова в строю", "/v1/stats, x402.json и /mcp отвечают.", "default", "white_check_mark")
+              st["gw_fail"] = 0
           if not st.get("hello"):
               st["hello"] = now; push("QEDFY: сторож подключён", "Тестовое уведомление. Буду писать о платежах, закрытии кассы, недоступности, чужой подписи, устаревшей статистике, газе и аренде.", "default", "tada")
           for title, text, prio, tags in msgs:
