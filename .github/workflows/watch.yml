@@ -1,4 +1,5 @@
 name: QEDFY watchdog
+# r10 (27.12): + БОЕВАЯ ПРОВЕРКА КАССЫ раз в час — подписанная оплата с пустого одноразового кошелька в анклав и через шлюз; иначе «🚨 КАССА ЗАКРЫТА».
 # r9 (26.12): + проверка шлюза api.qedfy.com (Netlify): /v1/stats через шлюз с подписью, x402.json, /mcp — тревога после 2 провалов подряд.
 # r4 (22.12): уведомления с приростом «+N за период» и временем; «агенты смотрят цену» — на каждый прирост (без часовой паузы). r3: принимает цену/лимит K7 и K8; пути восстановления — M4_K8. r2 (вердикт ревизора 21.12): + чужая/битая подпись, устаревшая статистика, цена/лимит, газ < 0.0003 ETH. Каждые 15 минут читает ПОДПИСАННУЮ статистику узла (публичные данные, без ключей) и шлёт уведомления на телефон через ntfy.
 # r7 (22.12): лимит кассы $2.5 (переход) или $1000/сут (CAP1000); газ — предупреждение ниже 0.00035 ETH.
@@ -15,13 +16,13 @@ concurrency: watchdog
 jobs:
   watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install --quiet cryptography==43.0.3
+      - run: pip install --quiet cryptography==43.0.3 coincurve==21.0.0 pycryptodome==3.21.0
       - name: check
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
@@ -133,6 +134,71 @@ jobs:
               t = time.gmtime(now)
               if t.tm_hour == 6 and t.tm_min < 15 and due("daily", 20 * 3600):
                   push("QEDFY: сводка за ночь", "Касса %s. Воронка с запуска узла: цена %d → попытки %d → оплаты %d → повторы %d. Выручка %.2f USDC (в т.ч. наши тестовые), агентов %d. Газ %.6f ETH.%s" % ("закрыта" if halted else "открыта", offers, att + paid, paid, s.get("repeat", 0), s.get("revenue_atoms", 0) / 1e6, s.get("unique_payers", 0), (g or 0) / 1e18, whos), "default", "bar_chart")
+          # r10 (27.12): БОЕВАЯ ПРОВЕРКА КАССЫ раз в час — подписанная оплата 0.25 USDC с ПУСТОГО одноразового кошелька (денег нет — списать нечего).
+          # Анклав напрямую: ждём 402 PAYMENT_REJECTED / Refuse (формат и подпись приняты, отказ только из-за баланса).
+          # Шлюз api.qedfy.com: ждём, что анклав получил платёж (refused в подписанной статистике вырос; ответ шлюза пока маскируется 503 до 26.01).
+          # Неудача → повтор через 20 с → если снова неудача: «🚨 КАССА ЗАКРЫТА» (urgent). Свои отказы канарейки не считаются «⚡ попыткой оплаты».
+          def canary_once():
+              from coincurve import PrivateKey
+              from Crypto.Hash import keccak as _kk
+              def kk(b): h = _kk.new(digest_bits=256); h.update(b); return h.digest()
+              USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"; SAFE = "0x06ff39b10ac09d48f391aadec277b6e093676826"
+              BODY = json.dumps({"kind": "time_reserve_netting", "graph": {"unit": "token_budget", "reserve": 100, "floor": 10, "scenarios": [[20, -5, 30]]}}).encode()
+              dom = kk(kk(b"EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)") + kk(b"USD Coin") + kk(b"2") + (8453).to_bytes(32, "big") + bytes(12) + bytes.fromhex(USDC[2:]))
+              th = kk(b"TransferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce)")
+              def header():
+                  pk = PrivateKey(os.urandom(32)); frm = kk(pk.public_key.format(compressed=False)[1:])[12:]
+                  nonce = os.urandom(32); vb = int(time.time()) + 300
+                  sh = kk(th + bytes(12) + frm + bytes(12) + bytes.fromhex(SAFE[2:]) + (250000).to_bytes(32, "big") + bytes(32) + vb.to_bytes(32, "big") + nonce)
+                  sig = pk.sign_recoverable(kk(b"\x19\x01" + dom + sh), hasher=None); sig = sig[:64] + bytes([sig[64] + 27])
+                  p = {"x402Version": 2, "accepted": {"scheme": "exact", "network": "eip155:8453", "amount": "250000", "asset": USDC, "payTo": SAFE, "maxTimeoutSeconds": 300, "extra": {"name": "USD Coin", "version": "2"}},
+                       "payload": {"signature": "0x" + sig.hex(), "authorization": {"from": "0x" + frm.hex(), "to": SAFE, "value": "250000", "validAfter": "0", "validBefore": str(vb), "nonce": "0x" + nonce.hex()}},
+                       "extensions": {"payment-identifier": {"info": {"id": "canary_" + os.urandom(12).hex()}}}}
+                  return __import__("base64").b64encode(json.dumps(p, separators=(",", ":")).encode()).decode()
+              def post(url, hdr):
+                  rq = urllib.request.Request(url, data=BODY, method="POST", headers={"Content-Type": "application/json", "User-Agent": "qedfy-doctor/canary", "PAYMENT-SIGNATURE": hdr})
+                  try:
+                      with urllib.request.urlopen(rq, timeout=30) as r: return r.status, r.read().decode("utf-8", "replace")
+                  except urllib.error.HTTPError as e: return e.code, e.read().decode("utf-8", "replace")
+                  except Exception as e: return 0, type(e).__name__
+              def refused():
+                  try: return json.loads(urllib.request.urlopen(urllib.request.Request(NODE, headers={"User-Agent": "qedfy-watchdog/2"}), timeout=20).read())["stats"].get("refused")
+                  except Exception: return None
+              errs = []
+              s1, t1 = post(NODE.replace("/v1/stats", "/v1/call"), header())
+              if not (s1 == 402 and "PAYMENT_REJECTED" in t1 and "Refuse" in t1): errs.append("анклав напрямую: %s %s" % (s1, t1[:90]))
+              r0 = refused()
+              s2, t2 = post("https://api.qedfy.com/v1/call", header())
+              time.sleep(2); r1 = refused()
+              if not (r0 is not None and r1 is not None and r1 > r0): errs.append("шлюз: платёж не дошёл до анклава (%s %s)" % (s2, t2[:90]))
+              return errs
+          if due("canary", 3600):
+              import urllib.error
+              def _ref():
+                  try:
+                      x = json.loads(urllib.request.urlopen(urllib.request.Request(NODE, headers={"User-Agent": "qedfy-watchdog/2"}), timeout=20).read())["stats"]
+                      return (x.get("refused", 0) + x.get("wait", 0) + x.get("busy", 0), x.get("offers_402", 0))
+                  except Exception: return None
+              rb = _ref()
+              try: c_err = canary_once()
+              except Exception as e: c_err = ["сбой проверки: %s" % type(e).__name__]
+              if c_err:
+                  time.sleep(20)
+                  try: c_err = canary_once()
+                  except Exception as e: c_err = ["сбой проверки: %s" % type(e).__name__]
+              ra = _ref()
+              if rb is not None and ra is not None:
+                  if "att" in st: st["att"] += max(0, ra[0] - rb[0])
+                  if "offers" in st: st["offers"] += max(0, ra[1] - rb[1])
+              st["canary_last"] = {"t": now, "ok": not c_err, "err": "; ".join(c_err)[:300]}
+              print("canary:", c_err or "OK")
+              if c_err:
+                  st["cash_fail"] = st.get("cash_fail", 0) + 1
+                  if st["cash_fail"] == 1 or due("cash_alarm", 3 * 3600):
+                      push("🚨 QEDFY: КАССА ЗАКРЫТА для агентов", "Боевая проверка оплаты (пустой кошелёк, денег не тратит) не прошла дважды: " + "; ".join(c_err) + ". Агенты сейчас не могут заплатить. Проверь узел (bash recover.sh / enable.sh) и шлюз; пришли это Claude.", "urgent", "rotating_light")
+              else:
+                  if st.get("cash_fail", 0) >= 1: push("✅ QEDFY: касса снова принимает оплату", "Боевая проверка оплаты прошла: анклав и шлюз принимают подписанный платёж.", "default", "white_check_mark")
+                  st["cash_fail"] = 0
           # r9 (26.12): ШЛЮЗ api.qedfy.com (Netlify) — касса для агентов. Проверяем только маршруты, которые НЕ трогают счётчики узла:
           # /v1/stats через шлюз (подпись нашим ключом), /.well-known/x402.json (получатель и цена), /mcp tools/list. Без денег и без ntfy-спама.
           def gw_check():
