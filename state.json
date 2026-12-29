@@ -3,17 +3,17 @@
  "canary_last": {
   "err": "\u0430\u043d\u043a\u043b\u0430\u0432 \u043d\u0430\u043f\u0440\u044f\u043c\u0443\u044e: 0 RemoteDisconnected; \u0448\u043b\u044e\u0437: \u043f\u043b\u0430\u0442\u0451\u0436 \u043d\u0435 \u0434\u043e\u0448\u0451\u043b \u0434\u043e \u0430\u043d\u043a\u043b\u0430\u0432\u0430 (503 {\"error\":\"ENCLAVE_UPSTREAM_UNAVAILABLE\",\"status\":\"WAIT\",\"charged\":false,\"retryable\":true,\")",
   "ok": false,
-  "t": 1798520353
+  "t": 1798525458
  },
- "cash_fail": 3,
- "fail": 4,
+ "cash_fail": 4,
+ "fail": 5,
  "gh_iss": 9,
  "gh_stars": 0,
- "gw_fail": 4,
+ "gw_fail": 5,
  "halted": false,
  "hello": 1797891541,
- "last_canary": 1798520353,
- "last_cash_alarm": 1798513052,
+ "last_canary": 1798525458,
+ "last_cash_alarm": 1798525458,
  "last_daily": 1798351706,
  "last_down": 1798520353,
  "last_gw_down": 1798520353,
