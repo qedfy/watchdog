@@ -1,29 +1,29 @@
 {
- "att": 52,
+ "att": 54,
  "canary_last": {
   "err": "",
   "ok": true,
-  "t": 1798837633
+  "t": 1798842577
  },
  "cash_fail": 0,
  "fail": 0,
  "gh_iss": 10,
  "gh_stars": 0,
- "gw_fail": 2,
+ "gw_fail": 3,
  "halted": false,
  "hello": 1797891541,
- "last_canary": 1798837633,
+ "last_canary": 1798842577,
  "last_cash_alarm": 1798731686,
  "last_daily": 1798610430,
  "last_down": 1798740746,
  "last_gw_down": 1798839966,
  "last_halted": 1797932674,
  "last_offers": 1797925829,
- "last_signed_sha256": "c59943a024f2a73c1cbfca2f6b251a37e205eda637ad116433ee332c164745ff",
- "offers": 664,
+ "last_signed_sha256": "37d7769d68c23e7f4df7587dc9922c72caf630dc61dd9123e20494cdc5200963",
+ "offers": 676,
  "paid": 0,
- "prev_signed_sha256": "5fcef6b083784e0d5bfb5c4c8fd03ac4937b4ca9952ccfe9955e338743de8c92",
+ "prev_signed_sha256": "c59943a024f2a73c1cbfca2f6b251a37e205eda637ad116433ee332c164745ff",
  "revenue": 0,
- "seen": 1798839966,
+ "seen": 1798842577,
  "since": 1798740990
 }
