@@ -6,10 +6,10 @@
   "t": 1798891162
  },
  "cash_fail": 3,
- "fail": 0,
+ "fail": 1,
  "gh_iss": 11,
  "gh_stars": 0,
- "gw_fail": 0,
+ "gw_fail": 1,
  "halted": true,
  "hello": 1797891541,
  "last_canary": 1798891162,
